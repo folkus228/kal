@@ -1,5 +1,6 @@
+
 using HorizonSideRobots
-import HorizonSideRobots: move!, isborder, inverse
+import HorizonSideRobots: move!, isborder
 
 struct AngleSide
     side::NTuple{2,HorizonSide}
@@ -45,10 +46,10 @@ function nsteps_to_frame!(robot, side)
     return num_steps
 end
 
-function trace_kross!(robot, directs)
-    for side in directs
-        n = nsteps_to_frame!(robot, side)
-        move!(get_simple_robot(robot), inverse(side), NSteps(n))
+function trace_kross!(robot)
+    for side in (Nord, Ost, Sud, West)
+        num_steps = nsteps_to_frame!(robot, side)
+        move!(get_simple_robot(robot), inverse(side), NSteps(num_steps))
     end
 end
 
@@ -62,16 +63,24 @@ get_simple_robot(robot::TemperatureMarkerRobot) = robot.robot
 function move!(robot::TemperatureMarkerRobot, side)
     move!(robot.robot, side)
 
-    t = temperature(robot.robot)
+    current_temperature = temperature(robot.robot)
     low, high = robot.interval
 
-    if low <= t <= high
+    if low <= current_temperature <= high
         putmarker!(robot.robot)
     end
 end
 
 isborder(robot::TemperatureMarkerRobot, side) =
     isborder(robot.robot, side)
+
+function task1_1!(robot::Robot, interval::NTuple{2,Int})
+    low, high = interval
+    low <= high || throw(ArgumentError("Некорректный интервал температур"))
+
+    trace_kross!(TemperatureMarkerRobot(robot, interval))
+    return nothing
+end
 
 mutable struct MeanTemperatureRobot
     robot::Robot
@@ -93,6 +102,17 @@ end
 isborder(robot::MeanTemperatureRobot, side) =
     isborder(robot.robot, side)
 
+function task1_2(robot::Robot)
+    mean_robot = MeanTemperatureRobot(robot, 0, 0)
+    trace_kross!(mean_robot)
+
+    if mean_robot.num_cells == 0
+        return nothing
+    end
+
+    return mean_robot.sum_temperature / mean_robot.num_cells
+end
+
 mutable struct MinMaxTemperatureRobot
     robot::Robot
     min_temperature::Union{Nothing,Int}
@@ -103,52 +123,24 @@ get_simple_robot(robot::MinMaxTemperatureRobot) = robot.robot
 
 function move!(robot::MinMaxTemperatureRobot, side)
     move!(robot.robot, side)
-    t = temperature(robot.robot)
+
+    current_temperature = temperature(robot.robot)
 
     if robot.min_temperature === nothing
-        robot.min_temperature = t
-        robot.max_temperature = t
+        robot.min_temperature = current_temperature
+        robot.max_temperature = current_temperature
     else
-        robot.min_temperature = min(robot.min_temperature, t)
-        robot.max_temperature = max(robot.max_temperature, t)
+        robot.min_temperature = min(robot.min_temperature, current_temperature)
+        robot.max_temperature = max(robot.max_temperature, current_temperature)
     end
 end
 
 isborder(robot::MinMaxTemperatureRobot, side) =
     isborder(robot.robot, side)
 
-function task1_1!(
-    robot::Robot,
-    interval::NTuple{2,Int},
-    directs=(Nord, Ost, Sud, West)
-)
-    low, high = interval
-    low <= high || throw(ArgumentError("Некорректный интервал температур"))
-
-    trace_kross!(TemperatureMarkerRobot(robot, interval), directs)
-    return nothing
-end
-
-function task1_2(
-    robot::Robot,
-    directs=(Nord, Ost, Sud, West)
-)
-    mean_robot = MeanTemperatureRobot(robot, 0, 0)
-    trace_kross!(mean_robot, directs)
-
-    if mean_robot.num_cells == 0
-        return nothing
-    end
-
-    return mean_robot.sum_temperature / mean_robot.num_cells
-end
-
-function task1_3(
-    robot::Robot,
-    directs=(Nord, Ost, Sud, West)
-)
+function task1_3(robot::Robot)
     minmax_robot = MinMaxTemperatureRobot(robot, nothing, nothing)
-    trace_kross!(minmax_robot, directs)
+    trace_kross!(minmax_robot)
 
     return (
         minmax_robot.max_temperature,
