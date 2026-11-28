@@ -1,336 +1,228 @@
-
 using HorizonSideRobots
+
 import HorizonSideRobots: move!, isborder
 
-inverse(side::HorizonSide) =
-    side == Nord ? Sud :
-    side == Sud  ? Nord :
-    side == Ost  ? West : Ost
-
-"""
-    AngleSide(side::NTuple{2,HorizonSide})
-
-Задаёт угол поля двумя направлениями.
-"""
 struct AngleSide
-    side::NTuple{2,HorizonSide}
+    sides::NTuple{2,HorizonSide}
 end
 
-(direct::AngleSide)() = direct.side
-(direct::AngleSide)(i::Int) = direct.side[i]
-
-inverse(direct::AngleSide) =
-    AngleSide(inverse.(reverse(direct())))
+(angle::AngleSide)() = angle.sides
+(angle::AngleSide)(i::Int) = angle.sides[i]
 
 """
-    get_simple_robot(robot::Robot)
+    opposite(side::HorizonSide)
 
-Возвращает обычного робота.
+Возвращает противоположное направление.
+
+ДАНО: направление HorizonSide.
+РЕЗУЛЬТАТ: противоположное направление.
 """
-get_simple_robot(robot::Robot) = robot
-
-"""
-    SnakeState(robot)
-
-Хранит состояние обхода поля змейкой.
-"""
-mutable struct SnakeState{TR}
-    robot::TR
-    orthogonal_direct::HorizonSide
-    first_row::Bool
-    last_row::Bool
-    active::Bool
-end
-
-SnakeState(robot) = SnakeState(robot, Nord, true, false, false)
-
-abstract type AbstractLineActionRobot end
-
-get_simple_robot(r::AbstractLineActionRobot) =
-    get_simple_robot(r.state.robot)
-
-get_special_robot(r::AbstractLineActionRobot) = r.state.robot
-
-"""
-    move!(robot::AbstractLineActionRobot, direct)
-
-Перемещает робота и выполняет действие текущего типа.
-"""
-function move!(r::AbstractLineActionRobot, direct)
-    move!(get_special_robot(r), direct)
-    if r.state.active
-        action!(r)
+function opposite(side::HorizonSide)
+    if side == Nord
+        return Sud
+    elseif side == Sud
+        return Nord
+    elseif side == Ost
+        return West
+    else
+        return Ost
     end
-    return nothing
 end
 
 """
-    action!(robot)
+    get_base_robot(robot)
 
-Обобщённая функция действия после перемещения.
-"""
-action!(r::AbstractLineActionRobot) = nothing
+Возвращает базового робота из робота-обёртки.
 
+ДАНО: робот или робот-обёртка.
+РЕЗУЛЬТАТ: базовый робот.
 """
-    finish_row!(robot)
-
-Выполняет действия при завершении ряда.
-"""
-finish_row!(r::AbstractLineActionRobot) = nothing
+get_base_robot(robot) = robot
 
 """
-    trace_line!(robot, direct)
+    trace_line!(robot, direct, action)
 
-Перемещает робота до конца текущего ряда.
+Проходит текущий ряд до границы, выполняя action после каждого перемещения.
+
+ДАНО: робот, направление движения и функция действия.
+РЕЗУЛЬТАТ: nothing.
 """
-function trace_line!(robot::AbstractLineActionRobot, direct)
-    while !isborder(get_simple_robot(robot), direct)
+function trace_line!(robot, direct, action::Function)
+    while !isborder(get_base_robot(robot), direct)
         move!(robot, direct)
+        action()
     end
+    nothing
 end
 
 """
-    try_move_orthogonal!(robot)
+    trace_snake_field!(robot, angle_side::AngleSide, action)
 
-Переходит в следующий ряд, если это возможно.
+Обходит прямоугольное поле змейкой.
+
+ДАНО: робот находится в соответствующем углу поля;
+angle_side задаёт направление движения по ряду и направление перехода
+на следующий ряд; action выполняется в каждой посещённой клетке.
+
+РЕЗУЛЬТАТ: nothing.
 """
-function try_move_orthogonal!(r::AbstractLineActionRobot)
-    simple_robot = get_simple_robot(r)
-    direct = r.state.orthogonal_direct
+function trace_snake_field!(robot, angle_side::AngleSide, action::Function)
+    line_direct, orthogonal_direct = angle_side()
 
-    if isborder(simple_robot, direct)
-        return false
+    action()
+
+    while true
+        trace_line!(robot, line_direct, action)
+
+        if isborder(get_base_robot(robot), orthogonal_direct)
+            break
+        end
+
+        move_orthogonal!(robot, orthogonal_direct)
+        line_direct = opposite(line_direct)
+        action()
     end
 
-    move!(get_special_robot(r), direct)
-
-    r.state.first_row = false
-    r.state.last_row = isborder(simple_robot, direct)
-
-    action!(r)
-
-    return true
+    nothing
 end
 
 """
     trace_snake_field!(robot, angle_side::AngleSide)
 
-Обходит прямоугольное поле змейкой.
+Обходит поле змейкой без дополнительных действий.
 
-ДАНО: Робот находится в углу поля.
-angle_side задаёт направления к этому углу.
-
-РЕЗУЛЬТАТ: Робот проходит все ряды поля и оказывается
-в противоположном углу.
+ДАНО: робот находится в соответствующем углу поля.
+РЕЗУЛЬТАТ: робот оказывается в последней клетке обхода.
 """
-function trace_snake_field!(
-    robot::AbstractLineActionRobot,
-    angle_side::AngleSide
-)
-    line_direct, orthogonal_direct = inverse.(angle_side())
+trace_snake_field!(robot, angle_side::AngleSide) =
+    trace_snake_field!(robot, angle_side, () -> nothing)
 
-    robot.state.orthogonal_direct = orthogonal_direct
-    robot.state.first_row = true
-    robot.state.last_row =
-        isborder(get_simple_robot(robot), orthogonal_direct)
 
-    action!(robot)
+# ---------------------------------------------------------
+# 2.1
+# ---------------------------------------------------------
 
-    trace_line!(robot, line_direct)
-    finish_row!(robot)
+"""
+    MarkBorderCellsRobot
 
-    while try_move_orthogonal!(robot)
-        line_direct = inverse(line_direct)
-        trace_line!(robot, line_direct)
-        finish_row!(robot)
-    end
+Робот для маркировки клеток, граничащих с внутренними перегородками.
+"""
+mutable struct MarkBorderCellsRobot{TR}
+    robot::TR
+    orthogonal::HorizonSide
+    first_row::Bool
+    last_row::Bool
+end
 
-    return nothing
+get_base_robot(r::MarkBorderCellsRobot) = get_base_robot(r.robot)
+
+function move!(r::MarkBorderCellsRobot, side::HorizonSide)
+    move!(r.robot, side)
 end
 
 """
-    move_to_angle!(robot, angle_side)
+    move_orthogonal!(robot, direct)
 
-Перемещает робота в заданный угол поля.
-Возвращает последовательность выполненных перемещений.
+Переходит на следующий ряд и обновляет информацию о положении ряда.
+
+ДАНО: робот и направление перехода.
+РЕЗУЛЬТАТ: nothing.
 """
-function move_to_angle!(robot, angle_side::AngleSide)
-    simple_robot = get_simple_robot(robot)
-    nums_steps = Int[]
-
-    while !isborder(simple_robot, angle_side(1)) ||
-          !isborder(simple_robot, angle_side(2))
-
-        for direct in angle_side()
-            n = 0
-
-            while !isborder(simple_robot, direct)
-                move!(simple_robot, direct)
-                n += 1
-            end
-
-            push!(nums_steps, n)
-        end
-    end
-
-    return nums_steps
+function move_orthogonal!(r::MarkBorderCellsRobot, direct::HorizonSide)
+    move!(r.robot, direct)
+    r.first_row = false
+    r.last_row = isborder(get_base_robot(r), direct)
+    nothing
 end
-
-"""
-    return_from_angle!(robot, angle_side, nums_steps)
-
-Возвращает робота из угла в исходную клетку.
-"""
-function return_from_angle!(robot, angle_side, nums_steps)
-    simple_robot = get_simple_robot(robot)
-    reverse_direct = inverse(angle_side)
-
-    for (i, n) in enumerate(reverse(nums_steps))
-        for _ in 1:n
-            move!(simple_robot, reverse_direct(mod1(i, 2)))
-        end
-    end
-
-    return nothing
-end
-
-"""
-    prepare_snake!(robot, angle_side)
-
-Перемещает робота в угол поля и возвращает число шагов.
-"""
-function prepare_snake!(robot, angle_side)
-    return move_to_angle!(robot, angle_side)
-end
-
-"""
-    finish_snake!(robot, angle_side, nums_steps)
-
-Возвращает робота в исходное положение.
-"""
-function finish_snake!(robot, angle_side, nums_steps)
-    return_from_angle!(robot, angle_side, nums_steps)
-end
-
-
-# --------------------------------------------------
-# 2.1. Маркировка клеток около перегородок
-# --------------------------------------------------
-
-mutable struct MarkBorderCellsRobot{TR} <: AbstractLineActionRobot
-    state::SnakeState{TR}
-end
-
-MarkBorderCellsRobot(robot) = MarkBorderCellsRobot(SnakeState(robot))
 
 """
     action!(robot::MarkBorderCellsRobot)
 
-Ставит маркер в клетке, граничащей с внутренней перегородкой.
-Внешняя рамка поля не учитывается.
+Маркирует текущую клетку, если она граничит с внутренней перегородкой.
+
+ДАНО: робот находится в текущей клетке.
+РЕЗУЛЬТАТ: nothing.
 """
 function action!(r::MarkBorderCellsRobot)
-    simple_robot = get_simple_robot(r)
-    direct = r.state.orthogonal_direct
+    base = get_base_robot(r)
+    direct = r.orthogonal
 
-    border_forward =
-        !r.state.last_row && isborder(simple_robot, direct)
+    has_border =
+        (!r.first_row && isborder(base, opposite(direct))) ||
+        (!r.last_row && isborder(base, direct))
 
-    border_backward =
-        !r.state.first_row && isborder(simple_robot, inverse(direct))
-
-    if border_forward || border_backward
-        putmarker!(simple_robot)
+    if has_border
+        putmarker!(base)
     end
 
-    return nothing
+    nothing
 end
 
 """
-    task2_1!(robot, angle_side)
+    task2_1!(robot, angle_side::AngleSide)
 
-Маркирует все клетки, соседствующие с внутренними перегородками.
+Маркирует все клетки поля, граничащие с внутренними перегородками.
 
-ДАНО: Робот находится в произвольной клетке прямоугольного поля.
-Внутренние перегородки параллельны направлению обхода змейкой.
-
-РЕЗУЛЬТАТ: Все клетки, граничащие с внутренними перегородками,
-замаркированы. Робот возвращается в исходную клетку.
+ДАНО: робот находится в соответствующем углу поля.
+РЕЗУЛЬТАТ: маркеры установлены во всех клетках, граничащих
+с внутренними перегородками.
 """
-function task2_1!(
-    robot,
-    angle_side::AngleSide = AngleSide((West, Sud))
-)
-    r = MarkBorderCellsRobot(robot)
+function task2_1!(robot, angle_side::AngleSide)
+    orthogonal = angle_side()[2]
 
-    nums_steps = prepare_snake!(r, angle_side)
+    special_robot = MarkBorderCellsRobot(
+        robot,
+        orthogonal,
+        true,
+        isborder(robot, orthogonal)
+    )
 
-    r.state.active = true
-    trace_snake_field!(r, angle_side)
-    r.state.active = false
+    trace_snake_field!(
+        special_robot,
+        angle_side,
+        () -> action!(special_robot)
+    )
 
-    finish_snake!(r, angle_side, nums_steps)
-
-    return nothing
+    nothing
 end
 
 
-# --------------------------------------------------
-# 2.2. Средняя температура клеток около перегородок
-# --------------------------------------------------
+# ---------------------------------------------------------
+# 2.2
+# ---------------------------------------------------------
 
-mutable struct MeanBorderTemperatureRobot{TR} <: AbstractLineActionRobot
-    state::SnakeState{TR}
+"""
+    MeanBorderTemperatureRobot
+
+Робот для вычисления средней температуры клеток,
+граничащих с внутренними перегородками.
+"""
+mutable struct MeanBorderTemperatureRobot{TR}
+    robot::TR
+    orthogonal::HorizonSide
+    first_row::Bool
+    last_row::Bool
     row_has_marker::Bool
-    row_sum::Float64
+    row_sum::Int
     row_count::Int
-    total_sum::Float64
+    total_sum::Int
     total_count::Int
 end
 
-MeanBorderTemperatureRobot(robot) =
-    MeanBorderTemperatureRobot(
-        SnakeState(robot),
-        false,
-        0.0,
-        0,
-        0.0,
-        0
-    )
+get_base_robot(r::MeanBorderTemperatureRobot) = get_base_robot(r.robot)
 
-"""
-    action!(robot::MeanBorderTemperatureRobot)
-
-Собирает температуры клеток около внутренних перегородок
-и проверяет наличие маркеров в текущем ряду.
-"""
-function action!(r::MeanBorderTemperatureRobot)
-    simple_robot = get_simple_robot(r)
-    direct = r.state.orthogonal_direct
-
-    if ismarker(simple_robot)
-        r.row_has_marker = true
-    end
-
-    border_forward =
-        !r.state.last_row && isborder(simple_robot, direct)
-
-    border_backward =
-        !r.state.first_row && isborder(simple_robot, inverse(direct))
-
-    if border_forward || border_backward
-        r.row_sum += temperature(simple_robot)
-        r.row_count += 1
-    end
-
-    return nothing
+function move!(r::MeanBorderTemperatureRobot, side::HorizonSide)
+    move!(r.robot, side)
 end
 
 """
-    finish_row!(robot::MeanBorderTemperatureRobot)
+    finish_row!(robot)
 
-Добавляет температуры текущего ряда к общему результату,
-если в ряду имеется хотя бы один маркер.
+Добавляет температуры подходящих клеток текущего ряда,
+если в этом ряду имеется хотя бы один маркер.
+
+ДАНО: робот с накопленными данными ряда.
+РЕЗУЛЬТАТ: обновлённые общие сумма и количество температур.
 """
 function finish_row!(r::MeanBorderTemperatureRobot)
     if r.row_has_marker
@@ -338,122 +230,187 @@ function finish_row!(r::MeanBorderTemperatureRobot)
         r.total_count += r.row_count
     end
 
+    nothing
+end
+
+"""
+    move_orthogonal!(robot, direct)
+
+Завершает обработку текущего ряда и переходит на следующий.
+
+ДАНО: робот и направление перехода.
+РЕЗУЛЬТАТ: nothing.
+"""
+function move_orthogonal!(r::MeanBorderTemperatureRobot, direct::HorizonSide)
+    finish_row!(r)
+
+    move!(r.robot, direct)
+
+    r.first_row = false
+    r.last_row = isborder(get_base_robot(r), direct)
     r.row_has_marker = false
-    r.row_sum = 0.0
+    r.row_sum = 0
     r.row_count = 0
 
-    return nothing
+    nothing
 end
 
 """
-    task2_2(robot, angle_side)
+    action!(robot::MeanBorderTemperatureRobot)
 
-Возвращает среднюю температуру клеток, граничащих
-с внутренними перегородками, в рядах с маркерами.
+Проверяет текущую клетку и сохраняет её температуру,
+если она граничит с внутренней перегородкой.
 
-ДАНО: Робот находится в произвольной клетке прямоугольного поля.
-Внутренние перегородки параллельны направлению обхода змейкой.
-
-РЕЗУЛЬТАТ: Возвращается средняя температура подходящих клеток.
-Если подходящих клеток нет, возвращается nothing.
-Робот возвращается в исходную клетку.
+ДАНО: робот находится в текущей клетке.
+РЕЗУЛЬТАТ: обновлённые данные текущего ряда.
 """
-function task2_2(
-    robot,
-    angle_side::AngleSide = AngleSide((West, Sud))
-)
-    r = MeanBorderTemperatureRobot(robot)
+function action!(r::MeanBorderTemperatureRobot)
+    base = get_base_robot(r)
+    direct = r.orthogonal
 
-    nums_steps = prepare_snake!(r, angle_side)
+    r.row_has_marker |= ismarker(base)
 
-    r.state.active = true
-    trace_snake_field!(r, angle_side)
-    r.state.active = false
+    has_border =
+        (!r.first_row && isborder(base, opposite(direct))) ||
+        (!r.last_row && isborder(base, direct))
 
-    finish_snake!(r, angle_side, nums_steps)
-
-    if r.total_count == 0
-        return nothing
+    if has_border
+        r.row_sum += temperature(base)
+        r.row_count += 1
     end
 
-    return r.total_sum / r.total_count
+    nothing
+end
+
+"""
+    task2_2(robot, angle_side::AngleSide)
+
+Вычисляет среднюю температуру клеток, граничащих
+с внутренними перегородками, учитывая только ряды,
+в которых имеется хотя бы один маркер.
+
+ДАНО: робот находится в соответствующем углу поля.
+РЕЗУЛЬТАТ: средняя температура типа Float64.
+Если подходящих клеток нет, возвращается NaN.
+"""
+function task2_2(robot, angle_side::AngleSide)
+    orthogonal = angle_side()[2]
+
+    special_robot = MeanBorderTemperatureRobot(
+        robot,
+        orthogonal,
+        true,
+        isborder(robot, orthogonal),
+        false,
+        0,
+        0,
+        0,
+        0
+    )
+
+    trace_snake_field!(
+        special_robot,
+        angle_side,
+        () -> action!(special_robot)
+    )
+
+    finish_row!(special_robot)
+
+    if special_robot.total_count == 0
+        return NaN
+    end
+
+    return special_robot.total_sum / special_robot.total_count
 end
 
 
-# --------------------------------------------------
-# 2.3. Подсчёт внутренних перегородок
-# --------------------------------------------------
+# ---------------------------------------------------------
+# 2.3
+# ---------------------------------------------------------
 
-mutable struct CountPartitionsRobot{TR} <: AbstractLineActionRobot
-    state::SnakeState{TR}
-    num_partitions::Int
-    automaton_state::Int
+"""
+    CountPartitionsRobot
+
+Робот для подсчёта отдельных внутренних перегородок.
+"""
+mutable struct CountPartitionsRobot{TR}
+    robot::TR
+    orthogonal::HorizonSide
+    last_row::Bool
+    previous_border::Bool
+    count::Int
 end
 
-CountPartitionsRobot(robot) =
-    CountPartitionsRobot(SnakeState(robot), 0, 0)
+get_base_robot(r::CountPartitionsRobot) = get_base_robot(r.robot)
+
+function move!(r::CountPartitionsRobot, side::HorizonSide)
+    move!(r.robot, side)
+end
+
+"""
+    move_orthogonal!(robot, direct)
+
+Переходит на следующий ряд и сбрасывает состояние подсчёта.
+
+ДАНО: робот и направление перехода.
+РЕЗУЛЬТАТ: nothing.
+"""
+function move_orthogonal!(r::CountPartitionsRobot, direct::HorizonSide)
+    move!(r.robot, direct)
+
+    r.last_row = isborder(get_base_robot(r), direct)
+    r.previous_border = false
+
+    nothing
+end
 
 """
     action!(robot::CountPartitionsRobot)
 
-Подсчитывает начала внутренних перегородок
-с помощью конечного автомата из двух состояний.
+Считает начало нового непрерывного отрезка перегородки
+в направлении перехода между рядами.
+
+ДАНО: робот находится в текущей клетке.
+РЕЗУЛЬТАТ: обновлённое количество перегородок.
 """
 function action!(r::CountPartitionsRobot)
-    simple_robot = get_simple_robot(r)
+    has_border = !r.last_row &&
+        isborder(get_base_robot(r), r.orthogonal)
 
-    has_border =
-        !r.state.last_row &&
-        isborder(simple_robot, r.state.orthogonal_direct)
-
-    if r.automaton_state == 0
-        if has_border
-            r.automaton_state = 1
-            r.num_partitions += 1
-        end
-    else
-        if !has_border
-            r.automaton_state = 0
-        end
+    if has_border && !r.previous_border
+        r.count += 1
     end
 
-    return nothing
+    r.previous_border = has_border
+
+    nothing
 end
 
 """
-    finish_row!(robot::CountPartitionsRobot)
+    task2_3(robot, angle_side::AngleSide)
 
-Сбрасывает состояние автомата перед обработкой следующего ряда.
+Подсчитывает количество отдельных внутренних перегородок на поле.
+
+ДАНО: робот находится в соответствующем углу поля;
+все перегородки ориентированы одинаково.
+РЕЗУЛЬТАТ: целое число — количество перегородок.
 """
-function finish_row!(r::CountPartitionsRobot)
-    r.automaton_state = 0
-    return nothing
-end
+function task2_3(robot, angle_side::AngleSide)
+    orthogonal = angle_side()[2]
 
-"""
-    task2_3(robot, angle_side)
+    special_robot = CountPartitionsRobot(
+        robot,
+        orthogonal,
+        isborder(robot, orthogonal),
+        false,
+        0
+    )
 
-Возвращает количество внутренних перегородок на поле.
+    trace_snake_field!(
+        special_robot,
+        angle_side,
+        () -> action!(special_robot)
+    )
 
-ДАНО: Робот находится в произвольной клетке прямоугольного поля.
-Внутренние перегородки параллельны направлению обхода змейкой.
-
-РЕЗУЛЬТАТ: Возвращается число внутренних перегородок.
-Робот возвращается в исходную клетку.
-"""
-function task2_3(
-    robot,
-    angle_side::AngleSide = AngleSide((West, Sud))
-)
-    r = CountPartitionsRobot(robot)
-
-    nums_steps = prepare_snake!(r, angle_side)
-
-    r.state.active = true
-    trace_snake_field!(r, angle_side)
-    r.state.active = false
-
-    finish_snake!(r, angle_side, nums_steps)
-
-    return r.num_partitions
+    return special_robot.count
 end
